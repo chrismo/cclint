@@ -689,10 +689,435 @@ describe('SettingsLinter', () => {
       await fs.writeFile(settingsPath, settingsContent);
 
       const results = await linter.lint(tempDir, mockOptions);
-      
+
       expect(results).toHaveLength(1);
       expect(results[0].valid).toBe(true);
       expect(results[0].errors).toHaveLength(0);
+    });
+  });
+
+  describe('permissions validation', () => {
+    describe('syntax validation', () => {
+      it('should pass valid permission entries', async () => {
+        const settingsContent = JSON.stringify({
+          permissions: {
+            allow: [
+              'Bash(git status:*)',
+              'Bash(git diff:*)',
+              'WebFetch(domain:github.com)',
+              'mcp__superdb__super_query',
+              'Read',
+              'Edit(*)'
+            ],
+            deny: [],
+            defaultMode: 'default'
+          }
+        }, null, 2);
+
+        const settingsPath = path.join(claudeDir, 'settings.json');
+        await fs.writeFile(settingsPath, settingsContent);
+
+        const results = await linter.lint(tempDir, mockOptions);
+
+        expect(results).toHaveLength(1);
+        expect(results[0].valid).toBe(true);
+        expect(results[0].errors).toHaveLength(0);
+      });
+
+      it('should error on unbalanced parentheses', async () => {
+        const settingsContent = JSON.stringify({
+          permissions: {
+            allow: [
+              'Bash(git status:*'  // missing close paren
+            ]
+          }
+        }, null, 2);
+
+        const settingsPath = path.join(claudeDir, 'settings.json');
+        await fs.writeFile(settingsPath, settingsContent);
+
+        const results = await linter.lint(tempDir, mockOptions);
+
+        expect(results).toHaveLength(1);
+        expect(results[0].valid).toBe(false);
+        expect(results[0].errors.some(err => err.includes('Unbalanced parentheses'))).toBe(true);
+      });
+
+      it('should suggest on unknown tool prefix', async () => {
+        const settingsContent = JSON.stringify({
+          permissions: {
+            allow: [
+              'UnknownTool(foo)'
+            ]
+          }
+        }, null, 2);
+
+        const settingsPath = path.join(claudeDir, 'settings.json');
+        await fs.writeFile(settingsPath, settingsContent);
+
+        const results = await linter.lint(tempDir, mockOptions);
+
+        expect(results).toHaveLength(1);
+        expect(results[0].suggestions.some(s => s.includes('Unknown tool prefix'))).toBe(true);
+      });
+
+      it('should recognize MCP tool prefixes', async () => {
+        const settingsContent = JSON.stringify({
+          permissions: {
+            allow: [
+              'mcp__server__tool',
+              'mcp__another__function'
+            ]
+          }
+        }, null, 2);
+
+        const settingsPath = path.join(claudeDir, 'settings.json');
+        await fs.writeFile(settingsPath, settingsContent);
+
+        const results = await linter.lint(tempDir, mockOptions);
+
+        expect(results).toHaveLength(1);
+        // Should not have any "Unknown tool prefix" suggestions for mcp__ prefixed entries
+        expect(results[0].suggestions.every(s => !s.includes('Unknown tool prefix'))).toBe(true);
+      });
+    });
+
+    describe('broad wildcard detection', () => {
+      it('should warn on Bash(*)', async () => {
+        const settingsContent = JSON.stringify({
+          permissions: {
+            allow: ['Bash(*)']
+          }
+        }, null, 2);
+
+        const settingsPath = path.join(claudeDir, 'settings.json');
+        await fs.writeFile(settingsPath, settingsContent);
+
+        const results = await linter.lint(tempDir, mockOptions);
+
+        expect(results).toHaveLength(1);
+        expect(results[0].warnings.some(w => w.includes('Overly broad permission wildcard'))).toBe(true);
+      });
+
+      it('should warn on WebFetch(*)', async () => {
+        const settingsContent = JSON.stringify({
+          permissions: {
+            allow: ['WebFetch(*)']
+          }
+        }, null, 2);
+
+        const settingsPath = path.join(claudeDir, 'settings.json');
+        await fs.writeFile(settingsPath, settingsContent);
+
+        const results = await linter.lint(tempDir, mockOptions);
+
+        expect(results).toHaveLength(1);
+        expect(results[0].warnings.some(w => w.includes('Overly broad permission wildcard'))).toBe(true);
+      });
+
+      it('should not warn on Bash(git *)', async () => {
+        const settingsContent = JSON.stringify({
+          permissions: {
+            allow: ['Bash(git *)']
+          }
+        }, null, 2);
+
+        const settingsPath = path.join(claudeDir, 'settings.json');
+        await fs.writeFile(settingsPath, settingsContent);
+
+        const results = await linter.lint(tempDir, mockOptions);
+
+        expect(results).toHaveLength(1);
+        expect(results[0].warnings.every(w => !w.includes('Overly broad permission wildcard'))).toBe(true);
+      });
+    });
+
+    describe('sketchy pattern detection', () => {
+      it('should warn on rm -rf patterns', async () => {
+        const settingsContent = JSON.stringify({
+          permissions: {
+            allow: ['Bash(rm -rf /tmp/*)']
+          }
+        }, null, 2);
+
+        const settingsPath = path.join(claudeDir, 'settings.json');
+        await fs.writeFile(settingsPath, settingsContent);
+
+        const results = await linter.lint(tempDir, mockOptions);
+
+        expect(results).toHaveLength(1);
+        expect(results[0].warnings.some(w => w.includes('Potentially risky permission pattern'))).toBe(true);
+      });
+
+      it('should warn on sudo patterns', async () => {
+        const settingsContent = JSON.stringify({
+          permissions: {
+            allow: ['Bash(sudo apt-get update)']
+          }
+        }, null, 2);
+
+        const settingsPath = path.join(claudeDir, 'settings.json');
+        await fs.writeFile(settingsPath, settingsContent);
+
+        const results = await linter.lint(tempDir, mockOptions);
+
+        expect(results).toHaveLength(1);
+        expect(results[0].warnings.some(w => w.includes('Potentially risky permission pattern'))).toBe(true);
+      });
+
+      it('should warn on curl pipe to shell', async () => {
+        const settingsContent = JSON.stringify({
+          permissions: {
+            allow: ['Bash(curl https://example.com/script | sh)']
+          }
+        }, null, 2);
+
+        const settingsPath = path.join(claudeDir, 'settings.json');
+        await fs.writeFile(settingsPath, settingsContent);
+
+        const results = await linter.lint(tempDir, mockOptions);
+
+        expect(results).toHaveLength(1);
+        expect(results[0].warnings.some(w => w.includes('Potentially risky permission pattern'))).toBe(true);
+      });
+
+      it('should allow disabling builtin sketchy patterns', async () => {
+        const settingsContent = JSON.stringify({
+          permissions: {
+            allow: ['Bash(rm -rf /tmp/*)']
+          }
+        }, null, 2);
+
+        const settingsPath = path.join(claudeDir, 'settings.json');
+        await fs.writeFile(settingsPath, settingsContent);
+
+        const mockProjectInfo: ProjectInfo = {
+          root: tempDir,
+          hasGit: false,
+          hasClaudeDir: true,
+          hasPackageJson: false,
+          cclintConfig: {
+            permissionsPolicy: {
+              useBuiltinSketchyPatterns: false,
+              warnBroadWildcards: false
+            }
+          }
+        };
+
+        const results = await linter.lint(tempDir, mockOptions, mockProjectInfo);
+
+        expect(results).toHaveLength(1);
+        // Should not have any "Potentially risky" warnings since builtin patterns are disabled
+        expect(results[0].warnings.every(w => !w.includes('Potentially risky'))).toBe(true);
+      });
+    });
+
+    describe('policy enforcement', () => {
+      it('should error on missing required permissions', async () => {
+        const settingsContent = JSON.stringify({
+          permissions: {
+            allow: ['Bash(git status:*)']
+          }
+        }, null, 2);
+
+        const settingsPath = path.join(claudeDir, 'settings.json');
+        await fs.writeFile(settingsPath, settingsContent);
+
+        const mockProjectInfo: ProjectInfo = {
+          root: tempDir,
+          hasGit: false,
+          hasClaudeDir: true,
+          hasPackageJson: false,
+          cclintConfig: {
+            permissionsPolicy: {
+              required: [
+                'Bash(git status:*)',
+                'Bash(git diff:*)'  // This is required but missing
+              ],
+              useBuiltinSketchyPatterns: false,
+              warnBroadWildcards: false
+            }
+          }
+        };
+
+        const results = await linter.lint(tempDir, mockOptions, mockProjectInfo);
+
+        expect(results).toHaveLength(1);
+        expect(results[0].valid).toBe(false);
+        expect(results[0].errors.some(e => e.includes('Missing required permission'))).toBe(true);
+        expect(results[0].errors.some(e => e.includes('Bash(git diff:*)'))).toBe(true);
+      });
+
+      it('should error on forbidden permissions', async () => {
+        const settingsContent = JSON.stringify({
+          permissions: {
+            allow: [
+              'Bash(git status:*)',
+              'Bash(sudo apt-get update)'
+            ]
+          }
+        }, null, 2);
+
+        const settingsPath = path.join(claudeDir, 'settings.json');
+        await fs.writeFile(settingsPath, settingsContent);
+
+        const mockProjectInfo: ProjectInfo = {
+          root: tempDir,
+          hasGit: false,
+          hasClaudeDir: true,
+          hasPackageJson: false,
+          cclintConfig: {
+            permissionsPolicy: {
+              forbidden: ['Bash(sudo *)'],
+              useBuiltinSketchyPatterns: false,
+              warnBroadWildcards: false
+            }
+          }
+        };
+
+        const results = await linter.lint(tempDir, mockOptions, mockProjectInfo);
+
+        expect(results).toHaveLength(1);
+        expect(results[0].valid).toBe(false);
+        expect(results[0].errors.some(e => e.includes('Forbidden permission'))).toBe(true);
+      });
+
+      it('should support glob matching in required/forbidden', async () => {
+        const settingsContent = JSON.stringify({
+          permissions: {
+            allow: [
+              'Bash(git status:*)',
+              'Bash(git diff:*)',
+              'Bash(git log:*)'
+            ]
+          }
+        }, null, 2);
+
+        const settingsPath = path.join(claudeDir, 'settings.json');
+        await fs.writeFile(settingsPath, settingsContent);
+
+        const mockProjectInfo: ProjectInfo = {
+          root: tempDir,
+          hasGit: false,
+          hasClaudeDir: true,
+          hasPackageJson: false,
+          cclintConfig: {
+            permissionsPolicy: {
+              required: ['Bash(git *)'],  // Glob pattern should match all git commands
+              useBuiltinSketchyPatterns: false,
+              warnBroadWildcards: false
+            }
+          }
+        };
+
+        const results = await linter.lint(tempDir, mockOptions, mockProjectInfo);
+
+        expect(results).toHaveLength(1);
+        expect(results[0].valid).toBe(true);
+        expect(results[0].errors).toHaveLength(0);
+      });
+
+      it('should warn on custom sketchy patterns', async () => {
+        const settingsContent = JSON.stringify({
+          permissions: {
+            allow: [
+              'Bash(npm publish)',
+              'Bash(git push -f)'
+            ]
+          }
+        }, null, 2);
+
+        const settingsPath = path.join(claudeDir, 'settings.json');
+        await fs.writeFile(settingsPath, settingsContent);
+
+        const mockProjectInfo: ProjectInfo = {
+          root: tempDir,
+          hasGit: false,
+          hasClaudeDir: true,
+          hasPackageJson: false,
+          cclintConfig: {
+            permissionsPolicy: {
+              sketchy: [
+                /Bash\(npm\s+publish/,
+                /Bash\(git\s+push\s+-f/
+              ],
+              useBuiltinSketchyPatterns: false,
+              warnBroadWildcards: false
+            }
+          }
+        };
+
+        const results = await linter.lint(tempDir, mockOptions, mockProjectInfo);
+
+        expect(results).toHaveLength(1);
+        expect(results[0].warnings.filter(w => w.includes('Potentially risky'))).toHaveLength(2);
+      });
+    });
+
+    describe('integration', () => {
+      it('should validate permissions in full settings lint', async () => {
+        const settingsContent = JSON.stringify({
+          hooks: {
+            PostToolUse: [
+              {
+                matcher: 'Read',
+                hooks: [{ type: 'command', command: 'npm test' }]
+              }
+            ]
+          },
+          permissions: {
+            allow: [
+              'Bash(git status:*)',
+              'Bash(git diff:*)'
+            ],
+            deny: [],
+            defaultMode: 'default'
+          }
+        }, null, 2);
+
+        const settingsPath = path.join(claudeDir, 'settings.json');
+        await fs.writeFile(settingsPath, settingsContent);
+
+        const results = await linter.lint(tempDir, mockOptions);
+
+        expect(results).toHaveLength(1);
+        expect(results[0].valid).toBe(true);
+        expect(results[0].errors).toHaveLength(0);
+      });
+
+      it('should validate permissions defaultMode', async () => {
+        const settingsContent = JSON.stringify({
+          permissions: {
+            allow: [],
+            defaultMode: 'plan'
+          }
+        }, null, 2);
+
+        const settingsPath = path.join(claudeDir, 'settings.json');
+        await fs.writeFile(settingsPath, settingsContent);
+
+        const results = await linter.lint(tempDir, mockOptions);
+
+        expect(results).toHaveLength(1);
+        expect(results[0].valid).toBe(true);
+      });
+
+      it('should error on invalid defaultMode', async () => {
+        const settingsContent = JSON.stringify({
+          permissions: {
+            allow: [],
+            defaultMode: 'invalid-mode'
+          }
+        }, null, 2);
+
+        const settingsPath = path.join(claudeDir, 'settings.json');
+        await fs.writeFile(settingsPath, settingsContent);
+
+        const results = await linter.lint(tempDir, mockOptions);
+
+        expect(results).toHaveLength(1);
+        expect(results[0].valid).toBe(false);
+      });
     });
   });
 });

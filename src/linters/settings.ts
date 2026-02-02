@@ -1,9 +1,14 @@
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { BaseLinterImpl, handleZodValidationIssue } from './base.js';
-import { getSettingsSchema } from '../lib/schemas.js';
+import {
+  getSettingsSchema,
+  KNOWN_PERMISSION_TOOLS,
+  BUILTIN_SKETCHY_PATTERNS,
+  BROAD_WILDCARD_PATTERNS,
+} from '../lib/schemas.js';
 import { detectProjectInfo } from '../lib/project-detection.js';
-import type { LintResult, LintOptions, CclintConfig, ProjectInfo } from '../types/index.js';
+import type { LintResult, LintOptions, CclintConfig, ProjectInfo, PermissionsPolicyConfig } from '../types/index.js';
 
 /**
  * Linter for Claude Code settings.json files
@@ -83,13 +88,22 @@ export class SettingsLinter extends BaseLinterImpl {
   }
 
   private async validateAdditional(
-    settings: Record<string, unknown>, 
+    settings: Record<string, unknown>,
     result: LintResult,
     config?: CclintConfig
   ): Promise<void> {
     // Check hooks configuration
     if (settings.hooks && typeof settings.hooks === 'object') {
       this.validateHooksConfig(settings.hooks as Record<string, unknown>, result);
+    }
+
+    // Check permissions configuration
+    if (settings.permissions && typeof settings.permissions === 'object') {
+      this.validatePermissions(
+        settings.permissions as Record<string, unknown>,
+        result,
+        config?.permissionsPolicy
+      );
     }
 
     // Check for common mistakes
@@ -100,8 +114,8 @@ export class SettingsLinter extends BaseLinterImpl {
 
     // Run custom validation if configured
     this.runCustomValidation(
-      settings, 
-      result, 
+      settings,
+      result,
       config?.settingsSchema?.customValidation
     );
   }
@@ -247,7 +261,7 @@ export class SettingsLinter extends BaseLinterImpl {
   private checkDeprecatedPatterns(settings: Record<string, unknown>, result: LintResult): void {
     // Check for old hook patterns that might be deprecated
     const deprecatedKeys = ['legacyHooks', 'oldHookFormat'];
-    
+
     for (const key of deprecatedKeys) {
       if (settings[key]) {
         this.addWarning(result, `Deprecated configuration key: ${key}`);
@@ -258,6 +272,144 @@ export class SettingsLinter extends BaseLinterImpl {
     if (settings.hooks && typeof settings.hooks === 'object') {
       // This is where we could add checks for deprecated matcher patterns
       // For now, we just ensure the structure is correct
+    }
+  }
+
+  /**
+   * Validate permissions configuration in settings.json
+   */
+  private validatePermissions(
+    permissions: Record<string, unknown>,
+    result: LintResult,
+    policy?: PermissionsPolicyConfig
+  ): void {
+    const allow = (permissions.allow as string[]) || [];
+    const deny = (permissions.deny as string[]) || [];
+    const ask = (permissions.ask as string[]) || [];
+
+    // 1. Syntax validation (always runs)
+    for (const entry of [...allow, ...deny, ...ask]) {
+      this.validatePermissionSyntax(entry, result);
+    }
+
+    // 2. Required patterns (from config)
+    if (policy?.required) {
+      for (const required of policy.required) {
+        if (!allow.some(a => this.permissionMatches(a, required))) {
+          this.addError(result, `Missing required permission: ${required}`);
+        }
+      }
+    }
+
+    // 3. Forbidden patterns (from config)
+    if (policy?.forbidden) {
+      for (const entry of allow) {
+        for (const forbidden of policy.forbidden) {
+          if (this.permissionMatches(entry, forbidden)) {
+            this.addError(result, `Forbidden permission in allow list: ${entry}`);
+          }
+        }
+      }
+    }
+
+    // 4. Sketchy patterns (built-in + config)
+    if (policy?.useBuiltinSketchyPatterns !== false) {
+      this.checkBuiltinSketchyPatterns(allow, result);
+    }
+
+    if (policy?.sketchy) {
+      this.checkConfigSketchyPatterns(allow, result, policy.sketchy);
+    }
+
+    // 5. Broad wildcards
+    if (policy?.warnBroadWildcards !== false) {
+      this.checkBroadWildcards(allow, result);
+    }
+  }
+
+  /**
+   * Validate permission entry syntax (balanced parens, known tool prefix)
+   */
+  private validatePermissionSyntax(entry: string, result: LintResult): void {
+    // Check for known tool prefix
+    const hasKnownPrefix = Array.from(KNOWN_PERMISSION_TOOLS).some(tool =>
+      entry.startsWith(tool) || entry.startsWith(`${tool}(`)
+    );
+
+    if (!hasKnownPrefix) {
+      this.addSuggestion(result, `Unknown tool prefix in permission: ${entry}`);
+    }
+
+    // Check for unbalanced parentheses
+    const openCount = (entry.match(/\(/g) || []).length;
+    const closeCount = (entry.match(/\)/g) || []).length;
+    if (openCount !== closeCount) {
+      this.addError(result, `Unbalanced parentheses in permission: ${entry}`);
+    }
+  }
+
+  /**
+   * Check for glob-style pattern matching
+   */
+  private permissionMatches(entry: string, pattern: string): boolean {
+    // Exact match
+    if (entry === pattern) return true;
+
+    // Glob-style matching: pattern "Bash(git*)" matches "Bash(git status:*)"
+    if (pattern.includes('*')) {
+      const regex = new RegExp(
+        '^' + pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$'
+      );
+      return regex.test(entry);
+    }
+
+    return false;
+  }
+
+  /**
+   * Check for built-in sketchy patterns (dangerous commands)
+   */
+  private checkBuiltinSketchyPatterns(allow: string[], result: LintResult): void {
+    for (const entry of allow) {
+      for (const pattern of BUILTIN_SKETCHY_PATTERNS) {
+        if (pattern.test(entry)) {
+          this.addWarning(result, `Potentially risky permission pattern: ${entry}`);
+          break; // One warning per entry
+        }
+      }
+    }
+  }
+
+  /**
+   * Check for user-configured sketchy patterns
+   */
+  private checkConfigSketchyPatterns(
+    allow: string[],
+    result: LintResult,
+    sketchyPatterns: Array<string | RegExp>
+  ): void {
+    for (const entry of allow) {
+      for (const pattern of sketchyPatterns) {
+        const regex = pattern instanceof RegExp ? pattern : new RegExp(pattern);
+        if (regex.test(entry)) {
+          this.addWarning(result, `Potentially risky permission pattern: ${entry}`);
+          break; // One warning per entry
+        }
+      }
+    }
+  }
+
+  /**
+   * Check for overly broad wildcard permissions
+   */
+  private checkBroadWildcards(allow: string[], result: LintResult): void {
+    for (const entry of allow) {
+      for (const pattern of BROAD_WILDCARD_PATTERNS) {
+        if (pattern.test(entry)) {
+          this.addWarning(result, `Overly broad permission wildcard: ${entry}`);
+          break;
+        }
+      }
     }
   }
 }

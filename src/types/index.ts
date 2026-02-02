@@ -128,6 +128,71 @@ export interface CclintConfig {
      */
     excludePatterns?: string[];
   };
+
+  /**
+   * Permissions policy validation rules for settings.json
+   */
+  permissionsPolicy?: PermissionsPolicyConfig;
+}
+
+/**
+ * Configuration for permissions policy validation in settings.json
+ */
+export interface PermissionsPolicyConfig {
+  /**
+   * Patterns that MUST be in the allow list (error if missing)
+   * Supports exact match and glob patterns with *
+   */
+  required?: string[];
+
+  /**
+   * Patterns that MUST NOT be in the allow list (error if present)
+   * Supports exact match and glob patterns with *
+   */
+  forbidden?: string[];
+
+  /**
+   * Patterns that trigger warnings if present in allow list
+   * Can be strings (converted to regex) or RegExp objects
+   */
+  sketchy?: Array<string | RegExp>;
+
+  /**
+   * Whether to warn about overly broad wildcards like "Bash(*)"
+   * Default: true
+   */
+  warnBroadWildcards?: boolean;
+
+  /**
+   * Whether to use built-in sketchy pattern detection
+   * Default: true
+   */
+  useBuiltinSketchyPatterns?: boolean;
+}
+
+/**
+ * Permissions configuration in Claude Code settings.json
+ */
+export interface ClaudePermissions {
+  /**
+   * Permission entries that are always allowed
+   */
+  allow?: string[];
+
+  /**
+   * Permission entries that are always denied
+   */
+  deny?: string[];
+
+  /**
+   * Permission entries that require user confirmation
+   */
+  ask?: string[];
+
+  /**
+   * Default permission mode
+   */
+  defaultMode?: 'default' | 'plan' | 'bypassPermissions';
 }
 
 /**
@@ -195,6 +260,7 @@ export interface ClaudeSettings {
       }>;
     }>;
   };
+  permissions?: ClaudePermissions;
   [key: string]: unknown;
 }
 

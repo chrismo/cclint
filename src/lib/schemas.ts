@@ -70,6 +70,17 @@ const BaseCommandFrontmatterSchema = z.object({
   model: ModelSchema.describe('Model to use for this command'),
 });
 
+// Permission entry schema (e.g., "Bash(git status:*)", "WebFetch(domain:github.com)")
+const PermissionEntrySchema = z.string().min(1);
+
+// Permissions schema matching Claude Code's actual structure
+const PermissionsSchema = z.object({
+  allow: z.array(PermissionEntrySchema).optional(),
+  deny: z.array(PermissionEntrySchema).optional(),
+  ask: z.array(PermissionEntrySchema).optional(),
+  defaultMode: z.enum(['default', 'plan', 'bypassPermissions']).optional(),
+}).optional();
+
 // Base Claude settings.json schema (extensible)
 const BaseClaudeSettingsSchema = z.object({
   hooks: z.object({}).catchall(
@@ -85,6 +96,7 @@ const BaseClaudeSettingsSchema = z.object({
       })
     )
   ).optional(),
+  permissions: PermissionsSchema,
 });
 
 /**
@@ -153,7 +165,7 @@ export const ClaudeSettingsSchema = BaseClaudeSettingsSchema.catchall(z.unknown(
 // Known Claude Code tools
 export const KNOWN_CLAUDE_TOOLS = new Set([
   'Read',
-  'Write', 
+  'Write',
   'Edit',
   'MultiEdit',
   'Bash',
@@ -169,6 +181,57 @@ export const KNOWN_CLAUDE_TOOLS = new Set([
   'KillBash',
   'ExitPlanMode',
 ]);
+
+/**
+ * Known Claude Code tool prefixes for permission validation
+ * These are the tools that can appear in permissions entries
+ */
+export const KNOWN_PERMISSION_TOOLS = new Set([
+  'Bash',
+  'Read',
+  'Write',
+  'Edit',
+  'MultiEdit',
+  'Grep',
+  'Glob',
+  'LS',
+  'WebFetch',
+  'WebSearch',
+  'Task',
+  'NotebookEdit',
+  'Skill',
+  'mcp__',  // MCP tools use this prefix
+]);
+
+/**
+ * Built-in patterns that are commonly dangerous in permissions
+ * These trigger warnings when found in the allow list
+ */
+export const BUILTIN_SKETCHY_PATTERNS: RegExp[] = [
+  /Bash\(rm\s+-rf/i,           // Recursive force delete
+  /Bash\(rm\s+.*\/\*\)/i,      // Delete with path wildcard
+  /Bash\(sudo/i,               // Sudo commands
+  /Bash\(chmod\s+777/i,        // World-writable permissions
+  /Bash\(curl.*\|.*sh/i,       // Pipe curl to shell
+  /Bash\(wget.*\|.*sh/i,       // Pipe wget to shell
+  /Bash\(curl.*\|.*bash/i,     // Pipe curl to bash
+  /Bash\(wget.*\|.*bash/i,     // Pipe wget to bash
+  /Bash\(eval\s/i,             // Eval commands
+  /Bash\(>\s*\/etc\//i,        // Write to /etc
+  /Bash\(>\s*~\/\./i,          // Write to dotfiles
+];
+
+/**
+ * Overly broad wildcards that deserve warnings
+ * These grant very permissive access and should be reviewed
+ */
+export const BROAD_WILDCARD_PATTERNS: RegExp[] = [
+  /^Bash\(\*\)$/,
+  /^WebFetch\(\*\)$/,
+  /^Edit\(\*\)$/,
+  /^Write\(\*\)$/,
+  /^Read\(\*\)$/,
+];
 
 
 // Expected CLAUDE.md sections (based on AGENTS.md template)
