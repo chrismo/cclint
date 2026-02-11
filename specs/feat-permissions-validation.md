@@ -501,3 +501,4 @@ This feature is purely additive:
 - [Claude Code Settings Documentation](https://docs.anthropic.com/en/docs/claude-code/settings)
 - [Claude Code Permissions Guide](https://www.eesel.ai/blog/claude-code-permissions)
 - Existing cclint settings validation: `src/linters/settings.ts`
+- Companion spec: [feat-permission-presets-and-hygiene.md](feat-permission-presets-and-hygiene.md) — builds on this spec to add curated presets and audit/fix workflows
