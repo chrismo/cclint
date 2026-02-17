@@ -1,7 +1,7 @@
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { BaseLinterImpl, handleZodValidationIssue } from './base.js';
-import { getSettingsSchema } from '../lib/schemas.js';
+import { getSettingsSchema, KNOWN_PERMISSION_TOOLS, BUILTIN_SKETCHY_PATTERNS, BROAD_WILDCARD_PATTERNS } from '../lib/schemas.js';
 import { detectProjectInfo } from '../lib/project-detection.js';
 import type { LintResult, LintOptions, CclintConfig, ProjectInfo } from '../types/index.js';
 
@@ -92,6 +92,11 @@ export class SettingsLinter extends BaseLinterImpl {
       this.validateHooksConfig(settings.hooks as Record<string, unknown>, result);
     }
 
+    // Check permissions configuration
+    if (settings.permissions && typeof settings.permissions === 'object') {
+      this.validatePermissions(settings.permissions as Record<string, unknown>, result);
+    }
+
     // Check for common mistakes
     this.checkCommonMistakes(settings, result);
 
@@ -100,8 +105,8 @@ export class SettingsLinter extends BaseLinterImpl {
 
     // Run custom validation if configured
     this.runCustomValidation(
-      settings, 
-      result, 
+      settings,
+      result,
       config?.settingsSchema?.customValidation
     );
   }
@@ -224,6 +229,71 @@ export class SettingsLinter extends BaseLinterImpl {
     // Only validate that command is not empty
     if (command.trim() === '') {
       this.addError(result, `${path}: Command cannot be empty`);
+    }
+  }
+
+  private validatePermissions(
+    permissions: Record<string, unknown>,
+    result: LintResult
+  ): void {
+    const allow = Array.isArray(permissions.allow) ? (permissions.allow as string[]) : [];
+    const deny = Array.isArray(permissions.deny) ? (permissions.deny as string[]) : [];
+    const ask = Array.isArray(permissions.ask) ? (permissions.ask as string[]) : [];
+
+    // Validate syntax for all entries
+    for (const entry of [...allow, ...deny, ...ask]) {
+      if (typeof entry === 'string') {
+        this.validatePermissionSyntax(entry, result);
+      }
+    }
+
+    // Sketchy pattern and broad wildcard checks only apply to allow list
+    this.checkBuiltinSketchyPatterns(allow, result);
+    this.checkBroadWildcards(allow, result);
+  }
+
+  private validatePermissionSyntax(entry: string, result: LintResult): void {
+    // Check for unbalanced parentheses
+    const openCount = (entry.match(/\(/g) || []).length;
+    const closeCount = (entry.match(/\)/g) || []).length;
+    if (openCount !== closeCount) {
+      this.addError(result, `Unbalanced parentheses in permission: ${entry}`);
+      return; // Don't check tool prefix if parens are broken
+    }
+
+    // Extract tool name (everything before first '(' or the whole string)
+    const toolName = entry.includes('(') ? entry.substring(0, entry.indexOf('(')) : entry;
+
+    // MCP tools use mcp__ prefix — handled as prefix check, not set member
+    if (toolName.startsWith('mcp__')) {
+      return;
+    }
+
+    // Check against known permission tools
+    if (!KNOWN_PERMISSION_TOOLS.has(toolName)) {
+      this.addSuggestion(result, `Unknown tool in permission: ${entry}`);
+    }
+  }
+
+  private checkBuiltinSketchyPatterns(allow: string[], result: LintResult): void {
+    for (const entry of allow) {
+      for (const pattern of BUILTIN_SKETCHY_PATTERNS) {
+        if (pattern.test(entry)) {
+          this.addWarning(result, `Potentially dangerous permission: ${entry}`);
+          break; // One warning per entry
+        }
+      }
+    }
+  }
+
+  private checkBroadWildcards(allow: string[], result: LintResult): void {
+    for (const entry of allow) {
+      for (const pattern of BROAD_WILDCARD_PATTERNS) {
+        if (pattern.test(entry)) {
+          this.addWarning(result, `Overly broad wildcard permission: ${entry}`);
+          break;
+        }
+      }
     }
   }
 

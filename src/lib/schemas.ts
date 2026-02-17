@@ -70,6 +70,75 @@ const BaseCommandFrontmatterSchema = z.object({
   model: ModelSchema.describe('Model to use for this command'),
 });
 
+// Known Claude Code tools for permission validation
+// Separate from KNOWN_CLAUDE_TOOLS — different purposes, different consumers
+export const KNOWN_PERMISSION_TOOLS = new Set([
+  'Bash',
+  'Read',
+  'Write',
+  'Edit',
+  'MultiEdit',
+  'Grep',
+  'Glob',
+  'LS',
+  'WebFetch',
+  'WebSearch',
+  'Task',
+  'NotebookEdit',
+  'Skill',
+  'TodoWrite',
+  'BashOutput',
+  'KillBash',
+  'ExitPlanMode',
+]);
+
+// Built-in patterns that are commonly dangerous in allow lists
+export const BUILTIN_SKETCHY_PATTERNS: readonly RegExp[] = [
+  /Bash\(rm\s+-rf/i,           // Recursive force delete
+  /Bash\(rm\s+.*\/\*\)/i,      // Delete with path wildcard
+  /Bash\(sudo/i,               // Sudo commands
+  /Bash\(chmod\s+777/i,        // World-writable permissions
+  /Bash\(curl.*\|.*sh/i,       // Pipe curl to shell
+  /Bash\(wget.*\|.*sh/i,       // Pipe wget to shell
+  /Bash\(curl.*\|.*bash/i,     // Pipe curl to bash
+  /Bash\(wget.*\|.*bash/i,     // Pipe wget to bash
+  /Bash\(eval\s/i,             // Eval commands
+  /Bash\(>\s*\/etc\//i,        // Write to /etc
+  /Bash\(>\s*~\/\./i,          // Write to dotfiles
+  // Authenticated API gateways — these CLIs act as raw authenticated
+  // HTTP clients. Approval fatigue makes these especially dangerous.
+  /Bash\(gh\s+api/i,           // GitHub API (raw authenticated access)
+  /Bash\(aws\s/i,              // AWS CLI (infra control, secrets, billing)
+  /Bash\(gcloud\s/i,           // Google Cloud CLI
+  /Bash\(az\s/i,               // Azure CLI
+  /Bash\(kubectl\s/i,          // Kubernetes cluster admin
+  /Bash\(terraform\s+apply/i,  // Infra provisioning (state-changing)
+  /Bash\(terraform\s+destroy/i,// Infra teardown
+  /Bash\(pulumi\s+up/i,        // Infra provisioning (Pulumi)
+  /Bash\(pulumi\s+destroy/i,   // Infra teardown (Pulumi)
+  /Bash\(heroku\s/i,           // Heroku platform access
+  /Bash\(flyctl\s/i,           // Fly.io platform access
+  /Bash\(vercel\s/i,           // Vercel platform access
+  /Bash\(netlify\s/i,          // Netlify platform access
+];
+
+// Overly broad wildcards that deserve warnings
+export const BROAD_WILDCARD_PATTERNS: readonly RegExp[] = [
+  /^Bash\(\*\)$/,
+  /^WebFetch\(\*\)$/,
+  /^Edit\(\*\)$/,
+  /^Write\(\*\)$/,
+  /^Read\(\*\)$/,
+];
+
+// Permissions schema matching Claude Code's actual structure
+const PermissionsSchema = z.object({
+  allow: z.array(z.string().min(1)).optional(),
+  deny: z.array(z.string().min(1)).optional(),
+  ask: z.array(z.string().min(1)).optional(),
+  defaultMode: z.enum(['default', 'plan', 'bypassPermissions']).optional(),
+}).optional();
+
 // Base Claude settings.json schema (extensible)
 const BaseClaudeSettingsSchema = z.object({
   hooks: z.object({}).catchall(
@@ -85,6 +154,7 @@ const BaseClaudeSettingsSchema = z.object({
       })
     )
   ).optional(),
+  permissions: PermissionsSchema,
 });
 
 /**

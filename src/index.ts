@@ -100,6 +100,9 @@ export {
   getCommandSchema,
   getSettingsSchema,
   KNOWN_CLAUDE_TOOLS,
+  KNOWN_PERMISSION_TOOLS,
+  BUILTIN_SKETCHY_PATTERNS,
+  BROAD_WILDCARD_PATTERNS,
   VALID_CLAUDE_COLORS,
   ModelSchema
 } from './lib/schemas.js';
