@@ -171,6 +171,14 @@ export const recommended: PermissionPreset = {
       'Bash(wget * | bash)',
       'Bash(eval *)',
       'Bash(> /etc/*)',
+      // Authenticated API gateways — too broad by default
+      'Bash(gh api *)',
+      'Bash(aws *)',
+      'Bash(gcloud *)',
+      'Bash(az *)',
+      'Bash(kubectl *)',
+      'Bash(terraform apply *)',
+      'Bash(terraform destroy *)',
     ],
   },
   rationale: {
@@ -314,6 +322,44 @@ WARN:  Risky permission: Bash(npm publish *)
 
 WARN:  Risky permission: Bash(chmod 777 *)
        World-writable file permissions.
+```
+
+#### Category 2b: Authenticated API Gateways
+
+CLIs that act as raw authenticated HTTP clients. These are especially
+dangerous because approval fatigue turns a one-time "fetch PR info"
+into permanent unrestricted API access:
+
+```
+WARN:  Privileged CLI: Bash(gh api *)
+       Raw GitHub API access. Can delete repos, modify org settings,
+       access private repos, manage secrets. Scope to read-only
+       subcommands instead: Bash(gh pr view:*), Bash(gh issue list:*)
+
+WARN:  Privileged CLI: Bash(aws *)
+       Unrestricted AWS CLI access. Can modify infrastructure,
+       access secrets, incur billing. Scope to specific services
+       and read operations.
+
+WARN:  Privileged CLI: Bash(gcloud *)
+       Unrestricted Google Cloud CLI access.
+
+WARN:  Privileged CLI: Bash(az *)
+       Unrestricted Azure CLI access.
+
+WARN:  Privileged CLI: Bash(kubectl *)
+       Kubernetes cluster admin access. Can delete pods, modify
+       deployments, access secrets.
+
+WARN:  Privileged CLI: Bash(terraform apply *)
+       Infrastructure provisioning — state-changing and potentially
+       costly. terraform plan is safer to allow.
+
+WARN:  Privileged CLI: Bash(heroku *)
+       Platform access — can modify apps, scale dynos, access config vars.
+
+WARN:  Privileged CLI: Bash(vercel *)
+       Platform access — can deploy, modify env vars, manage domains.
 ```
 
 #### Category 3: Secret Exposure

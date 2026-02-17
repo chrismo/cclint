@@ -221,6 +221,22 @@ export const BUILTIN_SKETCHY_PATTERNS: RegExp[] = [
   /Bash\(eval\s/i,             // Eval commands
   /Bash\(>\s*\/etc\//i,        // Write to /etc
   /Bash\(>\s*~\/\./i,          // Write to dotfiles
+  // Authenticated API gateways — these CLIs act as raw authenticated
+  // HTTP clients. Approval fatigue makes these especially dangerous
+  // because a one-time "fetch PR info" approval persists forever.
+  /Bash\(gh\s+api/i,           // GitHub API (raw authenticated access)
+  /Bash\(aws\s/i,              // AWS CLI (infra control, secrets, billing)
+  /Bash\(gcloud\s/i,           // Google Cloud CLI
+  /Bash\(az\s/i,               // Azure CLI
+  /Bash\(kubectl\s/i,          // Kubernetes cluster admin
+  /Bash\(terraform\s+apply/i,  // Infra provisioning (state-changing)
+  /Bash\(terraform\s+destroy/i,// Infra teardown
+  /Bash\(pulumi\s+up/i,        // Infra provisioning (Pulumi)
+  /Bash\(pulumi\s+destroy/i,   // Infra teardown (Pulumi)
+  /Bash\(heroku\s/i,           // Heroku platform access
+  /Bash\(flyctl\s/i,           // Fly.io platform access
+  /Bash\(vercel\s/i,           // Vercel platform access
+  /Bash\(netlify\s/i,          // Netlify platform access
 ];
 
 // Overly broad wildcards that deserve warnings
